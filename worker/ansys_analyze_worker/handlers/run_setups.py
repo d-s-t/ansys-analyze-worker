@@ -94,7 +94,7 @@ _AEDT_ERROR_SEVERITY = 2
 def _aedt_error_messages(hfss) -> list[str]:
     """Best-effort snapshot of the design's AEDT error messages; [] if it cannot be read."""
     try:
-        return [str(m) for m in hfss.odesktop.GetMessages(hfss.project_name, hfss.design_name, _AEDT_ERROR_SEVERITY)]
+        return [str(m).strip() for m in hfss.odesktop.GetMessages(hfss.project_name, hfss.design_name, _AEDT_ERROR_SEVERITY) if str(m).strip()]
     except Exception:
         return []
 
