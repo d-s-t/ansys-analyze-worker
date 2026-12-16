@@ -25,14 +25,12 @@ read back itself -- field values of a mesh over the Student size limit --
 is exported by `field_exports.py` after this handler returns, when the
 task asks for it; it is not this handler's business.)
 
-A setup that fails to solve does NOT abort the task or block the other
-setups -- it's just recorded as `{"success": False}` for that setup name,
-and the task still files into `done/`. Whether a particular setup
-actually solved is the caller's concern, not this handler's: the client
-pipeline's post-processing step already surfaces it clearly when it
-tries to read solution data off an unsolved setup (see
-ARCHITECTURE.md section 5/13). Only a structural problem -- no setup at
-all -- is worth failing the whole task over.
+If any setup fails to solve (`setup.analyze(...) or setup.is_solved` is
+falsy), `run()` captures AEDT Message Manager errors and raises
+`RuntimeError`, which causes `worker.py` to skip post-solve exports,
+move the task to `failed/`, and record the AEDT diagnostics in both
+`.error.log` and `result.json`. Only `parameters.analyze: false` skips
+solving.
 
 Caveat on `success`: PyAEDT 1.0.0 declares `setup.analyze()` as
 `-> None`, so `setup.analyze() or setup.is_solved` is in practice just
@@ -90,6 +88,17 @@ def _looks_solved(hfss, setup_name: str) -> Optional[bool]:
         return None
 
 
+_AEDT_ERROR_SEVERITY = 2
+
+
+def _aedt_error_messages(hfss) -> list[str]:
+    """Best-effort snapshot of the design's AEDT error messages; [] if it cannot be read."""
+    try:
+        return [str(m) for m in hfss.odesktop.GetMessages(hfss.project_name, hfss.design_name, _AEDT_ERROR_SEVERITY)]
+    except Exception:
+        return []
+
+
 def run(hfss, task: Dict[str, Any], log) -> Dict[str, Any]:
     setup_names = list(getattr(hfss, "setup_names", []) or [])
     if not setup_names:
@@ -112,7 +121,16 @@ def run(hfss, task: Dict[str, Any], log) -> Dict[str, Any]:
     for setup_name in setup_names:
         setup = hfss.get_setup(setup_name)
         log(f"Analyzing {setup_name} with {describe_hpc_options(hpc_options)}...")
-        result[setup_name] = {"success": setup.analyze(**hpc_options) or setup.is_solved}
+        success = bool(setup.analyze(**hpc_options) or setup.is_solved)
+        result[setup_name] = {"success": success}
+
+    failed_setups = [name for name, r in result.items() if not r["success"]]
+    if failed_setups:
+        aedt_messages = _aedt_error_messages(hfss)
+        msg = f"Setup(s) failed to solve: {', '.join(failed_setups)}"
+        if aedt_messages:
+            msg += "\nAEDT errors:\n" + "\n".join(f"  - {m}" for m in aedt_messages)
+        raise RuntimeError(msg)
 
     hfss.save_project(task["project_file"])
 

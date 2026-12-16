@@ -115,6 +115,38 @@ class RunSetupsHpcWiringTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             run_setups.run(hfss, {"project_file": "p.aedt"}, log=self.logs.append)
 
+    def test_failed_setup_raises_with_aedt_error_messages_and_skips_save(self):
+        hfss = StubHfss(["Setup_1"])
+        setup = hfss.get_setup("Setup_1")
+        setup.is_solved = False
+        setup.analyze = lambda **kwargs: False
+        hfss.project_name = "diag_intersection"
+        hfss.design_name = "diag_intersection"
+        hfss.odesktop = mock.Mock()
+        hfss.odesktop.GetMessages.return_value = ["[error] Parts diel_2 and diel_1 intersect."]
+
+        with self.assertRaises(RuntimeError) as ctx:
+            run_setups.run(hfss, {"project_file": "p.aedt"}, log=self.logs.append)
+
+        self.assertIn("Setup_1", str(ctx.exception))
+        self.assertIn("Parts diel_2 and diel_1 intersect.", str(ctx.exception))
+        self.assertIsNone(hfss.saved_to)
+        hfss.odesktop.GetMessages.assert_called_once_with("diag_intersection", "diag_intersection", 2)
+
+    def test_failed_setup_raises_even_if_get_messages_fails(self):
+        hfss = StubHfss(["Setup_1"])
+        setup = hfss.get_setup("Setup_1")
+        setup.is_solved = False
+        setup.analyze = lambda **kwargs: False
+        hfss.odesktop = mock.Mock()
+        hfss.odesktop.GetMessages.side_effect = RuntimeError("gRPC down")
+
+        with self.assertRaises(RuntimeError) as ctx:
+            run_setups.run(hfss, {"project_file": "p.aedt"}, log=self.logs.append)
+
+        self.assertIn("Setup_1", str(ctx.exception))
+        self.assertIsNone(hfss.saved_to)
+
 
 if __name__ == "__main__":
     unittest.main()
